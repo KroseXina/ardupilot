@@ -48,6 +48,12 @@ public:
     uint32_t get_mavlink_fault_bitmask() const override;
 
     static bool subscribe_msgs(AP_DroneCAN* ap_dronecan);
+
+    // inject a battery update parsed from a private (non DroneCAN) protocol
+    // node_id is the CAN source node ID of the device, also used as battery ID
+    static bool handle_xt_battery_info(AP_DroneCAN *ap_dronecan, uint8_t node_id,
+                                       float voltage, float current, float temperature_C,
+                                       uint8_t soc_pct, uint8_t soh_pct);
     static AP_BattMonitor_DroneCAN* get_dronecan_backend(AP_DroneCAN* ap_dronecan, uint8_t node_id, uint8_t battery_id);
     static void handle_battery_info_trampoline(AP_DroneCAN *ap_dronecan, const CanardRxTransfer& transfer, const uavcan_equipment_power_BatteryInfo &msg);
     static void handle_battery_info_aux_trampoline(AP_DroneCAN *ap_dronecan, const CanardRxTransfer& transfer, const ardupilot_equipment_power_BatteryInfoAux &msg);

@@ -38,6 +38,8 @@
 #include <AP_Relay/AP_Relay_config.h>
 #include <AP_Servo_Telem/AP_Servo_Telem_config.h>
 #include <AP_Mount/AP_Mount_config.h>
+#include "AP_DroneCAN_XTBatt.h"
+#include "AP_DroneCAN_XTWeight.h"
 
 #ifndef DRONECAN_SRV_NUMBER
 #define DRONECAN_SRV_NUMBER NUM_SERVO_CHANNELS
@@ -100,6 +102,12 @@ public:
     bool write_aux_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us) override;
     
     uint8_t get_driver_index() const { return _driver_index; }
+
+    // private protocol accessors
+    bool xt_get_weight(float &weight_kg) { return xt_weight.get_weight(weight_kg); }
+
+    // send a raw frame on this driver, used by the private protocols
+    bool send_custom_frame(AP_HAL::CANFrame &frame) { return canard_iface.write_aux_frame(frame, 1000); }
 
     // define string with length structure
     struct string { uint8_t len; uint8_t data[128]; };
@@ -248,6 +256,10 @@ private:
     uint8_t _driver_index;
 
     CanardInterface canard_iface;
+
+    // private protocol parsers carried on the same physical bus
+    AP_DroneCAN_XTBatt xt_batt;
+    AP_DroneCAN_XTWeight xt_weight;
 
     AP_DroneCAN_DNA_Server _dna_server;
 

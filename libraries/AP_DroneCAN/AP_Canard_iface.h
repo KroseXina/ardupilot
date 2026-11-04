@@ -3,6 +3,7 @@
 #if HAL_ENABLE_DRONECAN_DRIVERS
 #include <canard/interface.h>
 #include <dronecan_msgs.h>
+#include "AP_DroneCAN_Custom.h"
 
 class AP_DroneCAN;
 class CANSensor;
@@ -53,6 +54,10 @@ public:
     // add an auxillary driver for 11 bit frames
     bool add_11bit_driver(CANSensor *sensor);
 
+    // register a handler for a private (non DroneCAN) 29 bit protocol.
+    // Frames matching the handler mask/value never reach canard
+    bool add_custom_handler(AP_DroneCAN_CustomHandler *handler);
+
     // handler for outgoing frames for auxillary drivers
     bool write_aux_frame(AP_HAL::CANFrame &out_frame, const uint32_t timeout_us);
     
@@ -85,5 +90,13 @@ private:
 
     // auxillary 11 bit CANSensor
     CANSensor *aux_11bit_driver;
+
+    // private 29 bit protocol handlers
+    static constexpr uint8_t MAX_CUSTOM_HANDLERS = 4;
+    AP_DroneCAN_CustomHandler *custom_handlers[MAX_CUSTOM_HANDLERS] {};
+    uint8_t num_custom_handlers = 0;
+
+    // offer a frame to the private protocol handlers, true if consumed
+    bool handle_custom_frame(const AP_HAL::CANFrame &frame);
 };
 #endif // HAL_ENABLE_DRONECAN_DRIVERS

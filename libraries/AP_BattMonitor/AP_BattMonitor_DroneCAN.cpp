@@ -50,6 +50,36 @@ bool AP_BattMonitor_DroneCAN::subscribe_msgs(AP_DroneCAN* ap_dronecan)
     ;
 }
 
+bool AP_BattMonitor_DroneCAN::handle_xt_battery_info(AP_DroneCAN *ap_dronecan, uint8_t node_id,
+                                                    float voltage, float current, float temperature_C,
+                                                    uint8_t soc_pct, uint8_t soh_pct)
+{
+    if (ap_dronecan == nullptr) {
+        return false;
+    }
+
+    // re-use the normal DroneCAN binding, the CAN node ID doubles as the
+    // battery ID for this private protocol
+    AP_BattMonitor_DroneCAN *driver = get_dronecan_backend(ap_dronecan, node_id, node_id);
+    if (driver == nullptr) {
+        return false;
+    }
+
+    uavcan_equipment_power_BatteryInfo msg {};
+    msg.voltage = voltage;
+    msg.current = current;
+    msg.temperature = C_TO_KELVIN(temperature_C);
+    msg.state_of_charge_pct = soc_pct;
+    msg.state_of_health_pct = soh_pct;
+    msg.battery_id = node_id;
+    // this protocol does not report capacity
+    msg.remaining_capacity_wh = NAN;
+    msg.full_charge_capacity_wh = NAN;
+
+    driver->handle_battery_info(msg);
+    return true;
+}
+
 /*
   match a battery ID to driver serial number
   when serial number is negative, all batteries are accepted, otherwise it must match

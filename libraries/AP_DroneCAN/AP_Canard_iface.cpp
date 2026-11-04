@@ -355,6 +355,12 @@ void CanardInterface::processRx() {
                 continue;
             }
 
+            // offer the frame to the private protocol handlers before
+            // canard sees it, they claim their own CAN IDs
+            if (handle_custom_frame(rxmsg)) {
+                continue;
+            }
+
             rx_frame.data_len = AP_HAL::CANFrame::dlcToDataLength(rxmsg.dlc);
             memcpy(rx_frame.data, rxmsg.data, rx_frame.data_len);
 #if HAL_CANFD_SUPPORTED
@@ -413,6 +419,29 @@ void CanardInterface::process(uint32_t duration_ms) {
         }
     }
 #endif
+}
+
+// register a handler for a private (non DroneCAN) 29 bit protocol
+bool CanardInterface::add_custom_handler(AP_DroneCAN_CustomHandler *handler)
+{
+    if (handler == nullptr || num_custom_handlers >= MAX_CUSTOM_HANDLERS) {
+        return false;
+    }
+    custom_handlers[num_custom_handlers++] = handler;
+    return true;
+}
+
+// offer a frame to the registered private protocol handlers
+bool CanardInterface::handle_custom_frame(const AP_HAL::CANFrame &frame)
+{
+    for (uint8_t i = 0; i < num_custom_handlers; i++) {
+        AP_DroneCAN_CustomHandler *handler = custom_handlers[i];
+        if (handler != nullptr && handler->matches(frame.id)) {
+            handler->handle(frame);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool CanardInterface::add_interface(AP_HAL::CANIface *can_iface)

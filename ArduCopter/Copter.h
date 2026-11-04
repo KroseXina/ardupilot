@@ -178,8 +178,8 @@
 #include "Parameters.h"
 #include "mode.h"
 #include "UserCode.h"
-#if HAL_XTCAN_ENABLED
-#include <AP_XTCAN/AP_XTCAN.h>
+#if HAL_ENABLE_DRONECAN_DRIVERS
+#include <AP_DroneCAN/AP_DroneCAN.h>
 #endif
 
 class Copter : public AP_Vehicle {
@@ -243,8 +243,8 @@ private:
     XT xt;
     // 读取串口数据（作为目标经纬度）
     AP_HAL::UARTDriver *xt_uart{nullptr};
-#if HAL_XTCAN_ENABLED
-    AP_XTCAN *xtcan{nullptr};
+#if HAL_ENABLE_DRONECAN_DRIVERS
+    AP_DroneCAN *xtcan{nullptr};
 #endif
 
     // Global parameters are all contained within the 'g' class.

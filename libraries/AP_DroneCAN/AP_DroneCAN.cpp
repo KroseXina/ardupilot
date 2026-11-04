@@ -348,6 +348,13 @@ void AP_DroneCAN::init(uint8_t driver_index)
     }
     canard_iface.init(mem_pool, (_pool_size/sizeof(uint32_t))*sizeof(uint32_t), node);
 
+    // register the private protocol parsers so they get a chance to
+    // claim their frames before canard processes them
+    xt_batt.set_dronecan(this);
+    xt_weight.set_dronecan(this);
+    canard_iface.add_custom_handler(&xt_batt);
+    canard_iface.add_custom_handler(&xt_weight);
+
     if (!hal.util->get_system_id_unformatted(unique_id, uid_len)) {
         return;
     }
@@ -521,6 +528,9 @@ void AP_DroneCAN::loop(void)
         hal.scheduler->delay_microseconds(100);
 
         canard_iface.process(1);
+
+        // private protocols carried on the same bus
+        xt_batt.update();
 
         safety_state_send();
         notify_state_send();

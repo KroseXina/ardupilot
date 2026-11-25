@@ -332,8 +332,9 @@ const AP_Param::GroupInfo AC_AttitudeControl_Multi::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("THR_G_BOOST", 7, AC_AttitudeControl_Multi, _throttle_gain_boost, 0.0f),
 
-    // AP_SUBGROUPINFO(_adrc_r_rate, "AARR", 8, AC_AttitudeControl_Multi, ADRC_ANGLE_RATE),
-    // AP_SUBGROUPINFO(_adrc_p_rate, "AARP", 9, AC_AttitudeControl_Multi, ADRC_ANGLE_RATE),
+    // 速率环扰动观测器参数组（DRR/DRP），索引 8/9 原为 ADRC 预留
+    AP_SUBGROUPINFO(_adrc_r_dob, "DRR", 8, AC_AttitudeControl_Multi, ADRC_RATE_DOB),
+    AP_SUBGROUPINFO(_adrc_p_dob, "DRP", 9, AC_AttitudeControl_Multi, ADRC_RATE_DOB),
 
     AP_GROUPEND
 };
@@ -473,26 +474,38 @@ void AC_AttitudeControl_Multi::rate_controller_run_dt(const Vector3f& gyro_rads,
     _rate_gyro_rads = gyro_rads;
     _rate_gyro_time_us = AP_HAL::micros64();
 
-    // bool allow_eso = _motors.armed() && (_motors.get_spool_state() == AP_Motors::SpoolState::THROTTLE_UNLIMITED);
+    // 角速度环扰动观测器（LESO）：
+    // 用上一周期真正施加的归一化指令推进观测器，得到总扰动估计，再折算成前馈项。
+    // 原来的 PID 完全保留，前馈只是叠加在它的输出上。
+    const bool dob_active = _motors.armed() && (_motors.get_spool_state() == AP_Motors::SpoolState::THROTTLE_UNLIMITED);
+    if (dob_active) {
+        _adrc_r_dob.update(gyro_rads.x, _dob_out_prev.x, dt);
+        _adrc_p_dob.update(gyro_rads.y, _dob_out_prev.y, dt);
+    } else {
+        // 未解锁/未进入可飞状态时复位观测器，避免积分漂移
+        _adrc_r_dob.reset(gyro_rads.x);
+        _adrc_p_dob.reset(gyro_rads.y);
+        _dob_out_prev.zero();
+    }
 
-    // const float adrc_u_roll = _adrc_r_rate.update(ang_vel_body.x, gyro_rads.x, dt, _u_prev.x, allow_eso);
-    // const float u_roll = adrc_u_roll + _actuator_sysid.x;
-    // _motors.set_roll(u_roll);
-    // _u_prev.x = u_roll;
-    //_adrc_r_rate.write_log(LOG_ADRC_R_RATE);
-    _motors.set_roll(get_rate_roll_pid().update_all(ang_vel_body.x, gyro_rads.x,  dt, _motors.limit.roll, _pd_scale.x, _i_scale.x) + _actuator_sysid.x);
+    // 滚转：PID 输出 + 扰动前馈，限幅后送入混控器
+    _dob_out_prev.x = constrain_float(get_rate_roll_pid().update_all(ang_vel_body.x, gyro_rads.x,  dt, _motors.limit.roll, _pd_scale.x, _i_scale.x)
+                                      + _actuator_sysid.x + _adrc_r_dob.get_feedforward(), -1.0f, 1.0f);
+    _motors.set_roll(_dob_out_prev.x);
     _motors.set_roll_ff(get_rate_roll_pid().get_ff());
 
-    // const float adrc_u_pitch = _adrc_p_rate.update(ang_vel_body.y, gyro_rads.y, dt, _u_prev.y, allow_eso);
-    // const float u_pitch = adrc_u_pitch + _actuator_sysid.y;
-    // _motors.set_pitch(u_pitch);
-    // _u_prev.y = u_pitch;
-    //_adrc_p_rate.write_log(LOG_ADRC_P_RATE);
-    _motors.set_pitch(get_rate_pitch_pid().update_all(ang_vel_body.y, gyro_rads.y,  dt, _motors.limit.pitch, _pd_scale.y, _i_scale.y) + _actuator_sysid.y);
+    // 俯仰：同上
+    _dob_out_prev.y = constrain_float(get_rate_pitch_pid().update_all(ang_vel_body.y, gyro_rads.y,  dt, _motors.limit.pitch, _pd_scale.y, _i_scale.y)
+                                      + _actuator_sysid.y + _adrc_p_dob.get_feedforward(), -1.0f, 1.0f);
+    _motors.set_pitch(_dob_out_prev.y);
     _motors.set_pitch_ff(get_rate_pitch_pid().get_ff());
 
     _motors.set_yaw(get_rate_yaw_pid().update_all(ang_vel_body.z, gyro_rads.z,  dt, _motors.limit.yaw, _pd_scale.z, _i_scale.z) + _actuator_sysid.z);
     _motors.set_yaw_ff(get_rate_yaw_pid().get_ff()*_feedforward_scalar);
+
+    // 记录扰动观测器状态（内部限速）
+    _adrc_r_dob.write_log(LOG_ADRC_R_MSG, _rate_gyro_time_us, gyro_rads.x);
+    _adrc_p_dob.write_log(LOG_ADRC_P_MSG, _rate_gyro_time_us, gyro_rads.y);
 
     _pd_scale_used = _pd_scale;
     _i_scale_used = _i_scale;

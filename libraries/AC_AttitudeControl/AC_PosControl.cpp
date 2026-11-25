@@ -343,6 +343,13 @@ const AP_Param::GroupInfo AC_PosControl::var_info[] = {
     // @User: Advanced
     AP_SUBGROUPINFO(_pid_vel_ne_m, "_NE_VEL_", 14, AC_PosControl, AC_PID_2D),
 
+    // @Param: _DOB_EN
+    // @DisplayName: Velocity (horizontal) ESO enable
+    // @Description: Velocity (horizontal) ESO enable. Enables a linear extended state observer (LESO) on the velocity loop.
+    // @Range: 0 1
+    // @User: Advanced
+    AP_GROUPINFO("_DOB_EN", 15, AC_PosControl, _vel_dob_enable, 1),
+
     AP_GROUPEND
 };
 
@@ -543,6 +550,11 @@ void AC_PosControl::NE_soften_for_landing()
 // Private function shared by other NE initializers.
 void AC_PosControl::NE_init_controller()
 {
+    // 复位水平扰动观测器：避免跨模式/EKF 复位后带着旧的速度估计和扰动估计
+    _vel_dob.reset(_vel_estimate_ned_ms.xy());
+    // 清除刹车阶段的加速度限制，避免切模式时残留
+    _ne_accel_limit_mss = 0.0f;
+
     // initialise offsets to target offsets and ensure offset targets are zero if they have not been updated.
     NE_init_offsets();
     
@@ -753,6 +765,21 @@ void AC_PosControl::NE_update_controller()
     accel_target_ne_mss *= ahrsControlScaleXY;
     accel_target_ne_mss *= _ne_control_scale_factor;
 
+    if(_vel_dob_enable.get()) {
+        // 水平扰动观测器：估算风阻等未建模加速度，作为前馈叠加到加速度指令上
+        //   1) 观测器输入**真实速度估计**
+        //   2) 模型输入**实测姿态**折算的倾角加速度
+        if (_disturb_vel_ne_ms.is_zero()) {
+            const Vector3f att_actual_euler_rad{_ahrs.get_roll_rad(), _ahrs.get_pitch_rad(), _ahrs.get_yaw_rad()};
+            const Vector2f acc_act_ne_mss = lean_angles_rad_to_accel_NED_mss(att_actual_euler_rad).xy();
+            _vel_dob.update(_vel_estimate_ned_ms.xy(), acc_act_ne_mss, _dt_s);
+            accel_target_ne_mss += _vel_dob.get_accel_ff();
+        } else {
+            // 系统辨识注入的虚拟扰动会污染估计，注入期间复位观测器
+            _vel_dob.reset(_vel_estimate_ned_ms.xy());
+        }
+    }
+
     _ne_control_scale_factor = 1.0;
 
     // pass the correction acceleration to the target acceleration output
@@ -767,6 +794,10 @@ void AC_PosControl::NE_update_controller()
     if (!limit_accel_xy(_vel_desired_ned_ms.xy(), _accel_target_ned_mss.xy(), accel_max_mss)) {
         // _accel_target_ned_mss was not limited so we can zero the xy limit vector
         _limit_vector_ned.xy().zero();
+    }
+    // 进一步限制加速度幅度，针对刹车的情况
+    if(is_positive(_ne_accel_limit_mss)) {
+        _accel_target_ned_mss.xy().limit_length(_ne_accel_limit_mss);
     }
 
     // Convert acceleration to roll/pitch angle targets (used by attitude controller)
@@ -1101,6 +1132,9 @@ void AC_PosControl::D_update_controller()
 
     // add feed forward component
     _vel_target_ned_ms.z += _vel_desired_ned_ms.z + _vel_offset_ned_ms.z + _vel_terrain_d_ms;
+
+    // 做target限幅，避免过冲
+    _vel_target_ned_ms.z = constrain_float(_vel_target_ned_ms.z, -_vel_max_up_ms, _vel_max_down_ms);
 
     // Velocity Controller
 

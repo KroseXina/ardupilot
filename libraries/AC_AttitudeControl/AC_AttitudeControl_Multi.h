@@ -5,7 +5,7 @@
 
 #include "AC_AttitudeControl.h"
 #include <AP_Motors/AP_MotorsMulticopter.h>
-//#include <AC_ADRC/AC_ADRC.h>
+#include <AC_ADRC/AC_ADRC.h>
 
 // default rate controller PID gains
 #ifndef AC_ATC_MULTI_RATE_RP_P
@@ -156,7 +156,10 @@ protected:
     // angle_p/pd boost multiplier
     AP_Float              _throttle_gain_boost;
 
-    // ADRC_ANGLE_RATE _adrc_r_rate;  // 滚转角速度ADRC
-    // ADRC_ANGLE_RATE _adrc_p_rate;  // 俯仰角速度ADRC
-    // Vector2f _u_prev{};
+    // 速率环扰动观测器（LESO + 扰动前馈），不替换原有 PID
+    ADRC_RATE_DOB         _adrc_r_dob;
+    ADRC_RATE_DOB         _adrc_p_dob;
+
+    // 上一周期真正送进混控器的滚转/俯仰归一化指令，供观测器使用
+    Vector2f              _dob_out_prev;
 };

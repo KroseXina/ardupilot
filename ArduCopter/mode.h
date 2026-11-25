@@ -33,6 +33,7 @@ private:
     float complete_alt_m;          // completion altitude expressed in m above ekf origin or above terrain (depending upon auto_takeoff_terrain_alt)
     bool is_terrain_alt;            // true if altitudes are above terrain
     Vector3p complete_pos_ned_m;   // target takeoff position as offset from ekf origin in m
+    float liftoff_timer_ms;        // 垂直速度持续满足离地判据的时间(ms)
 };
 
 #if AC_PAYLOAD_PLACE_ENABLED

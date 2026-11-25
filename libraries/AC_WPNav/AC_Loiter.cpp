@@ -345,6 +345,7 @@ void AC_Loiter::calc_desired_velocity(bool avoidance_on)
 
     Vector2f loiter_accel_brake_mss;
     float desired_speed_ms = desired_vel_ne_ms.length();
+    bool inBrakingTime  = false;
     if (!is_zero(desired_speed_ms)) {
         Vector2f desired_vel_norm = desired_vel_ne_ms / desired_speed_ms;
 
@@ -353,9 +354,10 @@ void AC_Loiter::calc_desired_velocity(bool avoidance_on)
 
         // Determine braking acceleration based on stick release and delay timer
         float loiter_brake_accel_mss = 0.0f;
-        if ((AP_HAL::millis() - _brake_timer_ms) > MAX(_brake_delay_s, dt_s) * 1000.0){
-            float brake_gain = _pos_control.NE_get_vel_pid().kP() * 0.5f;
-            loiter_brake_accel_mss = constrain_float(sqrt_controller(desired_speed_ms, brake_gain, _brake_jerk_max_msss, dt_s), 0.0f, _brake_accel_max_mss);
+        if ((AP_HAL::millis() - _brake_timer_ms) > MAX(_brake_delay_s, dt_s) * 1000.0) {
+            // 速度在数值上低于最大刹车加速度后，刹车加速度线性归零，避免收尾段太急
+            loiter_brake_accel_mss = constrain_float(MIN(_brake_accel_max_mss, desired_speed_ms), 0.0f, _brake_accel_max_mss);
+            inBrakingTime = true;
         }
 
         // Integrate jerk-limited brake acceleration
@@ -389,11 +391,32 @@ void AC_Loiter::calc_desired_velocity(bool avoidance_on)
 #endif // !APM_BUILD_ArduPlane
 
     // Retrieve current desired position
-    Vector2p desired_pos_ned_m = _pos_control.get_pos_desired_NED_m().xy();
+    Vector2p desired_pos_ne_m = _pos_control.get_pos_desired_NED_m().xy();
 
-    // Integrate velocity to update desired position
-    desired_pos_ned_m += (desired_vel_ne_ms * dt_s).topostype();
+    // 处于刹车时间段，并且期望速度超过了0.5m/s，判断为明显刹车，触发一次边沿
+    if(inBrakingTime && (desired_speed_ms > 0.5f) && !_brake_actived) {
+        _brake_actived = true;
+        // 对齐位置
+        desired_pos_ne_m = _pos_control.get_pos_estimate_NED_m().xy();
+    }
+    // 根据速度退出刹车状态
+    if(_brake_actived && (desired_speed_ms < 0.15f) && (_pos_control.get_vel_estimate_NED_ms().xy().length() < 0.15f)) {
+        _brake_actived = false;
+    }
+
+    if(_brake_actived) {
+        // 刹车时限制目标加速度到刹车加速度，留出20%余量
+        _pos_control.set_NE_accel_limit_mss(_brake_accel_max_mss * 1.2f);
+        // 始终对齐当前位置，避免误差
+        desired_pos_ne_m = _pos_control.get_pos_estimate_NED_m().xy();
+    }
+    else {
+        // 正常飞行，清除加速度限制
+        _pos_control.set_NE_accel_limit_mss(0.0f);
+        // Integrate desire velocity to update desired position
+        desired_pos_ne_m += (desired_vel_ne_ms * dt_s).topostype();
+    }
 
     // Send updated position, velocity, and acceleration to the position controller
-    _pos_control.set_pos_vel_accel_NE_m(desired_pos_ned_m, desired_vel_ne_ms, _desired_accel_ne_mss);
+    _pos_control.set_pos_vel_accel_NE_m(desired_pos_ne_m, desired_vel_ne_ms, _desired_accel_ne_mss);
 }

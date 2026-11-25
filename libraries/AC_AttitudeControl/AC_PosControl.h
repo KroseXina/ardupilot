@@ -12,6 +12,7 @@
 #include <AC_PID/AC_PID_2D.h>       // PID library (2-axis)
 #include <AP_Scripting/AP_Scripting_config.h>
 #include "AC_AttitudeControl.h"     // Attitude control library
+#include <AC_ADRC/AC_ADRC.h>
 
 #include <AP_Logger/LogStructure.h>
 
@@ -183,6 +184,9 @@ public:
     // Uses P and PID controllers to generate corrections which are added to feedforward velocity/acceleration.
     // Requires all desired targets to be pre-set using the input_* or set_* methods.
     void NE_update_controller();
+
+    // 对水平输出的加速度进行限幅
+    void set_NE_accel_limit_mss(float limit) {_ne_accel_limit_mss = limit;}
 
     ///
     /// Vertical position controller
@@ -725,6 +729,7 @@ protected:
     AC_PID_2D       _pid_vel_ne_m;          // XY axis velocity controller to convert target velocity (m/s) to target acceleration (m/s²)
     AC_PID_Basic    _pid_vel_d_m;           // Z axis velocity controller to convert target climb rate (m/s) to target acceleration (m/s²)
     AC_PID          _pid_accel_d_m;         // Z axis acceleration controller to convert target acceleration (in units of gravity) to normalised throttle output
+    AP_Int8         _vel_dob_enable;        // 使能速度环扰动观测器
 
     // internal variables
     float       _dt_s;                      // time difference (in seconds) since the last loop time
@@ -790,6 +795,9 @@ protected:
     // return true if on a real vehicle or SITL with lock-step scheduling
     bool has_good_timing(void) const;
 
+    // 水平方向加速度限制
+    float _ne_accel_limit_mss{};
+
 private:
     // Internal log writer for PSCx (North, East, Down tracking).
     // Reduces duplication between Write_PSCN, PSCE, and PSCD.
@@ -807,4 +815,6 @@ private:
 
     // singleton
     static AC_PosControl *_singleton;
+
+    ADRC_VEL_DOB _vel_dob;
 };

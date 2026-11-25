@@ -1,5 +1,8 @@
 #include "Copter.h"
 
+// 离地判据（垂直速度 > 10% 最大爬升速度）需要持续的时长，单位 ms
+#define AUTO_TAKEOFF_LIFTOFF_CONFIRM_MS         200.0f
+
 Mode::_TakeOff Mode::takeoff;
 _AutoTakeoff Mode::auto_takeoff;
 
@@ -155,10 +158,17 @@ void _AutoTakeoff::run()
         return;
     }
     
-    // aircraft stays in landed state until vertical movement is detected or 90% throttle is reached
+    // aircraft stays in landed state until vertical movement is detected
     if (copter.ap.land_complete) {
+        // 起飞油门放缓，避免执行器延迟导致的推力过冲
+        // 按固定斜率上升：取 hover_throttle / slew_time，保证达到悬停油门耗时正好 takeoff_throttle_slew_time 秒
+        // 之后继续以同一斜率上升，由 takeoff_throttle_max 封顶
+        const float hover_throttle = copter.motors->get_throttle_hover();
+        const float slew_time = MAX(copter.g2.takeoff_throttle_slew_time, 0.1f);
+        const float throttle_in = copter.attitude_control->get_throttle_in();
+        float throttle = constrain_float(throttle_in + (hover_throttle / slew_time) * copter.G_Dt, 0.0f, MIN(copter.g2.takeoff_throttle_max, 0.9f));
+
         // send throttle to attitude controller with angle boost
-        float throttle = constrain_float(copter.attitude_control->get_throttle_in() + 0.2 * copter.G_Dt / copter.g2.takeoff_throttle_slew_time, 0.0, 1.0);
         copter.attitude_control->set_throttle_out(throttle, true, 0.0);
         // tell position controller to reset alt target and reset I terms
         copter.pos_control->D_init_controller();
@@ -166,14 +176,18 @@ void _AutoTakeoff::run()
         pos_control->NE_update_controller();
         attitude_control->reset_rate_controller_I_terms();
         attitude_control->input_thrust_vector_rate_heading_rads(pos_control->get_thrust_vector(), 0.0);
-        if (throttle >= MIN(copter.g2.takeoff_throttle_max, 0.9) || 
-            (copter.pos_control->get_estimated_accel_U_mss() >= 0.5 * copter.pos_control->D_get_max_accel_mss()) ||
-            (copter.pos_control->get_vel_estimate_U_ms() >= 0.1 * copter.pos_control->get_max_speed_up_ms()) || 
-            ( no_nav_active && (pos_control->get_pos_estimate_U_m() >= no_nav_alt_m))) {
-            // throttle > 90%
-            // acceleration > 50% maximum acceleration
-            // velocity > 10% maximum velocity
-            // altitude change greater than half auto_takeoff_no_nav_alt_cm
+
+        // 离地判据：垂直速度持续超过最大爬升速度的 10% 才认为离地。
+        // 不再用油门大小判断（执行器有 1~2s 滞后，油门到 90% 时飞机可能还在地面），
+        // 也不用加速度判断（受振动影响大）
+        if (copter.pos_control->get_vel_estimate_U_ms() >= 0.1f * copter.pos_control->get_max_speed_up_ms() || 
+           ( no_nav_active && (pos_control->get_pos_estimate_U_m() >= no_nav_alt_m))) {
+            liftoff_timer_ms += copter.G_Dt * 1000.0f;
+        } else {
+            liftoff_timer_ms = 0.0f;
+        }
+        if (liftoff_timer_ms >= AUTO_TAKEOFF_LIFTOFF_CONFIRM_MS) {
+            liftoff_timer_ms = 0.0f;
             copter.set_land_complete(false);
         }
         return;
@@ -227,6 +241,7 @@ void _AutoTakeoff::start_m(float _complete_alt_m, bool _is_terrain_alt)
     complete_alt_m = _complete_alt_m;
     is_terrain_alt = _is_terrain_alt;
     complete = false;
+    liftoff_timer_ms = 0.0f;
     // initialise auto_takeoff_no_nav_alt_m
     const auto &g2 = copter.g2;
     no_nav_alt_m = copter.pos_control->get_pos_estimate_U_m() + g2.wp_navalt_min_m;
